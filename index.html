@@ -1,0 +1,980 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Zeyers Empire Mobile</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#e8ebef}
+body{display:flex;align-items:center;justify-content:center;font-family:Arial,sans-serif}
+canvas{display:block;width:min(100vw,50vh);height:min(200vw,100vh);max-width:100vw;max-height:100vh;background:#f8f9fa;border-radius:18px;box-shadow:0 5px 30px #0002;touch-action:none}
+</style>
+</head>
+<body>
+<canvas id="game" width="400" height="800"></canvas>
+<script>
+"use strict";
+
+// =====================================================
+// ZEYERS EMPIRE MOBILE — CANVAS ECONOMIC SIMULATOR
+// =====================================================
+
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+const W=400,H=800,NAV=76;
+const SAVE_KEY="zeyers_empire_canvas_v3";
+
+let money=1000;
+let clickPower=10;
+let clickMultipliersCount=0;
+const MAX_MULTIPLIERS=10;
+const BASE_MULTIPLIER_COST=25000;
+let totalClickMultiplier=1;
+
+let currentTab="earn";
+let activeBusiness=null;
+let scroll=0;
+let hitboxes=[];
+let floatingTexts=[];
+let particles=[];
+let lastTime=performance.now();
+let saveTimer=0;
+let worldTime=0;
+let welcomeModal=false;
+let resetModal=false;
+let offlineReward=0;
+let soundEnabled=true;
+let audioContext=null;
+
+let entrepreneurXP=0;
+let entrepreneurLevel=1;
+let totalEarned=0;
+let totalClicks=0;
+let totalInvested=0;
+
+let adTimer=0;
+let adCooldown=0;
+const AD_COOLDOWN_TIME=120*60;
+const AD_BUFF_TIME=15*60;
+let buffTimer=0;
+let isAdPlaying=false;
+
+let projectActive=false;
+let projectTimer=0;
+const MAX_PROJECT_TIME=15;
+let projectTargets=[];
+let projectClicks=0;
+let projectCombo=1;
+let projectEarned=0;
+let projectResult=null;
+let projectCooldown=0;
+let spawnTimer=0;
+
+let selectedStock=0;
+let selectedAssetType="cars";
+let selectedCountryBusiness=0;
+
+const businesses=[
+ {name:"Таксопарк Georgie",icon:"🚕",type:"Транспорт",cost:500,income:10,slotCost:200,slotIncome:15,color:"#f5b82e"},
+ {name:"Кофейня",icon:"☕",type:"Общепит",cost:2000,income:50,slotCost:800,slotIncome:60,color:"#9b6b4b"},
+ {name:"Производство",icon:"⚙️",type:"Промышленность",cost:10000,income:250,slotCost:4000,slotIncome:300,color:"#478bd4"},
+ {name:"IT-компания",icon:"💻",type:"Технологии",cost:50000,income:1500,slotCost:20000,slotIncome:2000,color:"#9864ce"},
+ {name:"Супермаркет",icon:"🛒",type:"Розница",cost:150000,income:4500,slotCost:60000,slotIncome:5500,color:"#38a889"},
+ {name:"Отель",icon:"🏨",type:"Гостиничный бизнес",cost:500000,income:14000,slotCost:180000,slotIncome:17000,color:"#4e9eaf"},
+ {name:"Строительная фирма",icon:"🏗️",type:"Строительство",cost:1500000,income:42000,slotCost:550000,slotIncome:50000,color:"#d28b43"},
+ {name:"Банк",icon:"🏦",type:"Финансы",cost:5000000,income:130000,slotCost:1800000,slotIncome:160000,color:"#4e82b8"},
+ {name:"Авиакомпания",icon:"✈️",type:"Авиация",cost:15000000,income:400000,slotCost:5000000,slotIncome:480000,color:"#5479c8"},
+ {name:"Медиахолдинг",icon:"📺",type:"Медиа",cost:50000000,income:1300000,slotCost:18000000,slotIncome:1500000,color:"#b26ab7"},
+ {name:"Энергетическая корпорация",icon:"⚡",type:"Энергетика",cost:150000000,income:4000000,slotCost:50000000,slotIncome:4500000,color:"#d3a52c"},
+ {name:"Космическая компания",icon:"🚀",type:"Космос",cost:500000000,income:14000000,slotCost:180000000,slotIncome:16000000,color:"#6673b8"}
+].map((b,i)=>({
+ ...b,id:i,owned:false,level:1,staff:0,slots:0,marketing:false,
+ branches:[],upgradeCount:0
+}));
+
+const stocks=[
+ {name:"Z-Tech",symbol:"ZTC",price:120,dividend:.018,color:"#4388d4"},
+ {name:"Global Motors",symbol:"GLM",price:250,dividend:.022,color:"#d18b3b"},
+ {name:"Green Energy",symbol:"GRE",price:85,dividend:.015,color:"#36a77d"},
+ {name:"Future Bank",symbol:"FBN",price:400,dividend:.025,color:"#8267c3"},
+ {name:"Cloud Systems",symbol:"CLD",price:175,dividend:.02,color:"#4a9eb0"},
+ {name:"World Retail",symbol:"WRT",price:65,dividend:.017,color:"#c36b82"}
+].map(s=>({...s,shares:0,change:0}));
+
+const assets=[
+ {name:"Городской автомобиль",icon:"🚗",type:"cars",price:25000,value:25000,owned:false},
+ {name:"Спортивный автомобиль",icon:"🏎️",type:"cars",price:250000,value:250000,owned:false},
+ {name:"Премиальный внедорожник",icon:"🚙",type:"cars",price:900000,value:900000,owned:false},
+ {name:"Электромобиль",icon:"🚘",type:"cars",price:1800000,value:1800000,owned:false},
+ {name:"Семейный дом",icon:"🏠",type:"homes",price:500000,value:500000,owned:false},
+ {name:"Загородная вилла",icon:"🏡",type:"homes",price:5000000,value:5000000,owned:false},
+ {name:"Особняк",icon:"🏰",type:"homes",price:25000000,value:25000000,owned:false}
+];
+
+const countries=[
+ {name:"Германия",icon:"🇩🇪",cost:100000,income:1.15},
+ {name:"Франция",icon:"🇫🇷",cost:180000,income:1.2},
+ {name:"США",icon:"🇺🇸",cost:350000,income:1.35},
+ {name:"Япония",icon:"🇯🇵",cost:500000,income:1.4},
+ {name:"Великобритания",icon:"🇬🇧",cost:750000,income:1.45},
+ {name:"ОАЭ",icon:"🇦🇪",cost:1200000,income:1.6},
+ {name:"Сингапур",icon:"🇸🇬",cost:2500000,income:1.75},
+ {name:"Швейцария",icon:"🇨🇭",cost:5000000,income:1.9}
+];
+
+const top10=[
+ {name:"Илон Маск",wealth:839000000000,company:"Tesla, SpaceX"},
+ {name:"Ларри Пейдж",wealth:257000000000,company:"Google"},
+ {name:"Сергей Брин",wealth:237000000000,company:"Google"},
+ {name:"Джефф Безос",wealth:224000000000,company:"Amazon"},
+ {name:"Марк Цукерберг",wealth:222000000000,company:"Meta"},
+ {name:"Ларри Эллисон",wealth:192000000000,company:"Oracle"},
+ {name:"Бернар Арно",wealth:171000000000,company:"LVMH"},
+ {name:"Уоррен Баффет",wealth:154000000000,company:"Berkshire Hathaway"},
+ {name:"Стив Балмер",wealth:148000000000,company:"Microsoft"},
+ {name:"Амансио Ортега",wealth:124000000000,company:"Zara"}
+];
+
+const fakeNames=["Джон Смит","Мария Гарсия","Ли Вэй","Дэвид Джонсон","Ахмед Хасан","Ольга Петрова","Карлос Родригес","Юки Танака","Сара Коннор","Майкл Браун"];
+const fakeCompanies=["Global Tech","AeroCorp","EcoEnergy","FinServe","MedLife","LogiTrans","Stellar Inc","Quantum Co","Prime Group","Nova Labs"];
+let forbesList=[];
+
+function makeForbes(){
+ forbesList=[];
+ for(let i=0;i<200;i++){
+  if(i<10){forbesList.push({...top10[i]});continue;}
+  let ratio=(i-10)/190;
+  let wealth=120000000000*Math.pow(1000000/120000000000,ratio);
+  if(wealth>1000000000)wealth=Math.round(wealth/100000000)*100000000;
+  else if(wealth>1000000)wealth=Math.round(wealth/1000000)*1000000;
+  forbesList.push({
+   name:fakeNames[i%fakeNames.length]+" "+(i-9),
+   wealth,company:fakeCompanies[(i*3)%fakeCompanies.length]
+  });
+ }
+ forbesList.sort((a,b)=>b.wealth-a.wealth);
+}
+makeForbes();
+
+// -----------------------------------------------------
+// UTILITY
+// -----------------------------------------------------
+
+function fmt(n){
+ n=Math.max(0,Number(n)||0);
+ if(n>=1e12)return (n/1e12).toFixed(2)+" трлн";
+ if(n>=1e9)return (n/1e9).toFixed(2)+" млрд";
+ if(n>=1e6)return (n/1e6).toFixed(2)+" млн";
+ if(n>=1e3)return (n/1e3).toFixed(1)+" тыс.";
+ return n.toFixed(n<100?2:0);
+}
+function moneyText(n){return "$"+fmt(n)}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+function roundRect(x,y,w,h,r,fill,stroke){
+ ctx.beginPath();
+ ctx.moveTo(x+r,y);ctx.lineTo(x+w-r,y);
+ ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+ ctx.lineTo(x+w,y+h-r);
+ ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+ ctx.lineTo(x+r,y+h);
+ ctx.quadraticCurveTo(x,y+h,x,y+h-r);
+ ctx.lineTo(x,y+r);
+ ctx.quadraticCurveTo(x,y,x+r,y);
+ ctx.closePath();
+ if(fill){ctx.fillStyle=fill;ctx.fill()}
+ if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1.5;ctx.stroke()}
+}
+function txt(str,x,y,size=14,color="#222",align="left",weight="normal"){
+ ctx.font=weight+" "+size+"px Arial";
+ ctx.fillStyle=color;ctx.textAlign=align;ctx.fillText(String(str),x,y);
+}
+function line(x1,y1,x2,y2,color="#e6e8eb",width=1){
+ ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();
+ ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+}
+function button(x,y,w,h,label,fn,color="#087bea",sub=null){
+ roundRect(x,y,w,h,12,color);
+ txt(label,x+w/2,y+(sub?23:h/2+5),14,"#fff","center","bold");
+ if(sub)txt(sub,x+w/2,y+42,11,"#fff","center");
+ hitboxes.push({x,y,w,h,fn});
+}
+function card(x,y,w,h,fill="#fff"){
+ roundRect(x,y,w,h,14,fill,"#e8eaed");
+}
+function addFloat(x,y,text,color="#239b63"){
+ floatingTexts.push({x,y,text,color,life:1,vy:-35});
+}
+function sound(freq=520,duration=.055){
+ if(!soundEnabled)return;
+ try{
+  audioContext=audioContext||new(window.AudioContext||window.webkitAudioContext)();
+  const o=audioContext.createOscillator(),g=audioContext.createGain();
+  o.type="sine";o.frequency.value=freq;
+  g.gain.setValueAtTime(.035,audioContext.currentTime);
+  g.gain.exponentialRampToValueAtTime(.001,audioContext.currentTime+duration);
+  o.connect(g);g.connect(audioContext.destination);
+  o.start();o.stop(audioContext.currentTime+duration);
+ }catch(e){}
+}
+function addXP(n){
+ entrepreneurXP+=n;
+ while(entrepreneurXP>=xpNeeded()){
+  entrepreneurXP-=xpNeeded();
+  entrepreneurLevel++;
+  addFloat(200,165,"НОВЫЙ УРОВЕНЬ!", "#8b61c8");
+  sound(880,.15);
+ }
+}
+function xpNeeded(){return Math.floor(100*Math.pow(1.55,entrepreneurLevel-1))}
+function getMultiplierCost(){return BASE_MULTIPLIER_COST*Math.pow(2,clickMultipliersCount)}
+function recalcMultiplier(){
+ totalClickMultiplier=Math.pow(2,clickMultipliersCount);
+ if(buffTimer>0)totalClickMultiplier*=2;
+}
+function companyGross(b){
+ if(!b.owned)return 0;
+ let base=(b.income+b.slots*b.slotIncome);
+ let levelBoost=Math.pow(1.45,b.level-1);
+ let staffBoost=1+b.staff*.12;
+ let marketingBoost=b.marketing?1.25:1;
+ let branchBoost=0;
+ for(const countryName of b.branches){
+  const c=countries.find(x=>x.name===countryName);
+  if(c)branchBoost+=b.income*.5*c.income;
+ }
+ return (base*levelBoost*staffBoost*marketingBoost+branchBoost);
+}
+function companyNet(b){return companyGross(b)*.95}
+function getGrossIncome(){return businesses.reduce((s,b)=>s+companyGross(b),0)}
+function recalcIncome(){return businesses.reduce((s,b)=>s+companyNet(b),0)}
+function stockValue(){return stocks.reduce((s,x)=>s+x.price*x.shares,0)}
+function assetValue(){return assets.filter(a=>a.owned).reduce((s,a)=>s+a.value,0)}
+function businessValue(){return businesses.reduce((s,b)=>s+(b.owned?companyGross(b)*35:0),0)}
+function netWorth(){return money+stockValue()+assetValue()+businessValue()}
+function totalBranches(){return businesses.reduce((s,b)=>s+b.branches.length,0)}
+function ownedCompanies(){return businesses.filter(b=>b.owned).length}
+
+// -----------------------------------------------------
+// SAVE / LOAD
+// -----------------------------------------------------
+
+function saveGame(){
+ try{
+  const data={
+   version:3,money,clickPower,clickMultipliersCount,currentTab,
+   entrepreneurXP,entrepreneurLevel,totalEarned,totalClicks,totalInvested,
+   businesses,stocks,assets,forbesList,adTimer,adCooldown,buffTimer,
+   projectCooldown,soundEnabled,lastSaved:Date.now()
+  };
+  localStorage.setItem(SAVE_KEY,JSON.stringify(data));
+ }catch(e){console.warn("Save failed",e)}
+}
+function loadGame(){
+ try{
+  const raw=localStorage.getItem(SAVE_KEY);
+  if(!raw)return false;
+  const d=JSON.parse(raw);
+  if(d.version!==3)return false;
+  money=d.money??1000;
+  clickPower=d.clickPower??10;
+  clickMultipliersCount=d.clickMultipliersCount??0;
+  currentTab=d.currentTab??"earn";
+  entrepreneurXP=d.entrepreneurXP??0;
+  entrepreneurLevel=d.entrepreneurLevel??1;
+  totalEarned=d.totalEarned??0;
+  totalClicks=d.totalClicks??0;
+  totalInvested=d.totalInvested??0;
+  if(d.businesses)businesses.forEach((b,i)=>Object.assign(b,d.businesses[i]||{}));
+  if(d.stocks)stocks.forEach((s,i)=>Object.assign(s,d.stocks[i]||{}));
+  if(d.assets)assets.forEach((a,i)=>Object.assign(a,d.assets[i]||{}));
+  if(Array.isArray(d.forbesList))forbesList=d.forbesList;
+  adTimer=d.adTimer??0;adCooldown=d.adCooldown??0;buffTimer=d.buffTimer??0;
+  projectCooldown=d.projectCooldown??0;soundEnabled=d.soundEnabled??true;
+  recalcMultiplier();
+  const elapsed=Math.max(0,(Date.now()-(d.lastSaved||Date.now()))/1000);
+  offlineReward=recalcIncome()*Math.min(elapsed,8*3600);
+  welcomeModal=true;
+  return true;
+ }catch(e){return false}
+}
+function continueGame(){
+ if(offlineReward>0){
+  money+=offlineReward;
+  totalEarned+=offlineReward;
+  addXP(Math.floor(offlineReward/10000));
+ }
+ offlineReward=0;
+ welcomeModal=false;
+ saveGame();
+}
+function newGame(){
+ money=1000;clickPower=10;clickMultipliersCount=0;
+ entrepreneurXP=0;entrepreneurLevel=1;totalEarned=0;
+ totalClicks=0;totalInvested=0;currentTab="earn";
+ businesses.forEach(b=>{
+  b.owned=false;b.level=1;b.staff=0;b.slots=0;
+  b.marketing=false;b.branches=[];b.upgradeCount=0;
+ });
+ stocks.forEach(s=>s.shares=0);
+ assets.forEach(a=>a.owned=false);
+ adTimer=0;adCooldown=0;buffTimer=0;projectCooldown=0;
+ projectActive=false;projectResult=null;
+ makeForbes();
+ resetModal=false;welcomeModal=false;recalcMultiplier();
+ saveGame();
+}
+
+// -----------------------------------------------------
+// FORBES
+// -----------------------------------------------------
+
+function getForbesRows(){
+ const rows=forbesList.map(p=>({...p,isPlayer:false}));
+ rows.push({name:"ВЫ",company:"Zeyers Empire",wealth:netWorth(),isPlayer:true});
+ rows.sort((a,b)=>b.wealth-a.wealth);
+ return rows.slice(0,200);
+}
+function getPlayerRank(){
+ const rows=[...forbesList,{name:"ВЫ",wealth:netWorth(),isPlayer:true}];
+ rows.sort((a,b)=>b.wealth-a.wealth);
+ return rows.findIndex(x=>x.isPlayer)+1;
+}
+
+// -----------------------------------------------------
+// INPUT / HITBOXES
+// -----------------------------------------------------
+
+function canvasPoint(e){
+ const r=canvas.getBoundingClientRect();
+ return {x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height};
+}
+function handlePointer(e){
+ e.preventDefault();
+ const p=canvasPoint(e);
+ if(welcomeModal){
+  if(p.y>380&&p.y<450)continueGame();
+  else if(p.y>460&&p.y<530){welcomeModal=false;resetModal=true}
+  return;
+ }
+ if(resetModal){
+  if(p.y>410&&p.y<470)newGame();
+  else if(p.y>480&&p.y<540)resetModal=false;
+  return;
+ }
+ if(projectResult){
+  if(p.y>440&&p.y<510){
+   projectResult=null;projectCooldown=1800;saveGame();
+  }
+  return;
+ }
+ if(adTimer>0)return;
+ for(let i=hitboxes.length-1;i>=0;i--){
+  const h=hitboxes[i];
+  if(p.x>=h.x&&p.x<=h.x+h.w&&p.y>=h.y&&p.y<=h.y+h.h){
+   sound();h.fn();return;
+  }
+ }
+}
+canvas.addEventListener("pointerdown",handlePointer);
+
+canvas.addEventListener("wheel",e=>{
+ e.preventDefault();
+ scroll=clamp(scroll+Math.sign(e.deltaY)*75,0,5000);
+},{passive:false});
+
+let touchStart=null;
+canvas.addEventListener("pointerdown",e=>{
+ if(e.pointerType==="touch")touchStart=canvasPoint(e);
+});
+canvas.addEventListener("pointerup",e=>{
+ if(!touchStart)return;
+ const p=canvasPoint(e);
+ const dy=touchStart.y-p.y;
+ if(Math.abs(dy)>25&&touchStart.y>155&&touchStart.y<700){
+  scroll=clamp(scroll+dy,0,5000);
+ }
+ touchStart=null;
+});
+
+// -----------------------------------------------------
+// NAVIGATION
+// -----------------------------------------------------
+
+const tabs=[
+ ["earn","💰","Доход"],
+ ["business","🏢","Бизнес"],
+ ["market","📈","Акции"],
+ ["assets","🚘","Активы"],
+ ["world","🌍","Мир"],
+ ["forbes","🏆","Forbes"]
+];
+function drawNav(){
+ ctx.fillStyle="#fff";ctx.fillRect(0,724,W,76);
+ line(0,724,W,724);
+ tabs.forEach((t,i)=>{
+  const x=i*W/6+W/12;
+  txt(t[1],x,755,23,currentTab===t[0]?"#087bea":"#aab0b8","center");
+  txt(t[2],x,779,10,currentTab===t[0]?"#087bea":"#9aa0a6","center","bold");
+  hitboxes.push({x:i*W/6,y:724,w:W/6,h:76,fn:()=>{currentTab=t[0];activeBusiness=null;scroll=0}});
+ });
+}
+
+// -----------------------------------------------------
+// HEADER
+// -----------------------------------------------------
+
+function drawHeader(){
+ ctx.fillStyle="#fff";ctx.fillRect(0,0,W,130);
+ txt("ZEYERS EMPIRE",18,24,12,"#8a929b","left","bold");
+ txt(moneyText(money),18,61,27,"#20252b","left","bold");
+ txt("Капитал: "+moneyText(netWorth()),18,84,12,"#6b737d");
+ txt("Уровень "+entrepreneurLevel+" · "+Math.floor(entrepreneurXP)+"/"+xpNeeded()+" XP",18,108,12,"#8b61c8");
+ roundRect(18,115,220,5,3,"#e8e4ef");
+ roundRect(18,115,220*clamp(entrepreneurXP/xpNeeded(),0,1),5,3,"#9870c8");
+
+ let color="#087bea",label="x2";
+ if(adTimer>0){color="#e8aa20";label="Реклама";}
+ else if(buffTimer>0){color="#279b68";label="АКТИВЕН";}
+ else if(adCooldown>0){color="#9aa0a6";label="КД";}
+ roundRect(280,20,102,54,12,color);
+ txt(label,331,43,14,"#fff","center","bold");
+ txt(adTimer>0?Math.ceil(adTimer)+"с":buffTimer>0?Math.ceil(buffTimer/60)+" мин":adCooldown>0?Math.ceil(adCooldown/60)+" мин":"Бонус клика",331,62,10,"#fff","center");
+ hitboxes.push({x:280,y:20,w:102,h:54,fn:()=>{
+  if(adCooldown<=0&&adTimer<=0){adTimer=3;isAdPlaying=true}
+ }});
+}
+
+// -----------------------------------------------------
+// EARN SCREEN
+// -----------------------------------------------------
+
+function drawEarn(){
+ txt("ТВОЯ ИМПЕРИЯ",20,165,21,"#20252b","left","bold");
+ txt("Нажимай и развивай бизнес",20,188,12,"#858c95");
+
+ card(25,210,350,210);
+ ctx.beginPath();ctx.arc(200,300,72,0,Math.PI*2);
+ ctx.fillStyle="#e9f2ff";ctx.fill();
+ ctx.beginPath();ctx.arc(200,300,55,0,Math.PI*2);
+ ctx.fillStyle="#cfe2ff";ctx.fill();
+ txt("👆",200,320,48,"#087bea","center");
+ txt("НАЖМИ, ЧТОБЫ ЗАРАБОТАТЬ",200,390,12,"#68717b","center","bold");
+ hitboxes.push({x:25,y:210,w:350,h:210,fn:()=>{
+  const earn=clickPower*totalClickMultiplier;
+  money+=earn;totalEarned+=earn;totalClicks++;
+  addXP(1);
+  addFloat(200,260,"+"+moneyText(earn));
+  for(let i=0;i<7;i++)particles.push({x:200,y:300,vx:(Math.random()-.5)*140,vy:-Math.random()*100,life:.5});
+ }});
+
+ card(20,440,360,88);
+ txt("Сила клика",38,470,14,"#555");
+ txt(moneyText(clickPower*totalClickMultiplier),38,501,23,"#239b63","left","bold");
+ txt("Базовый клик: "+moneyText(clickPower),360,470,11,"#9299a1","right");
+
+ const mCost=getMultiplierCost();
+ const max=clickMultipliersCount>=MAX_MULTIPLIERS;
+ button(25,550,350,65,max?"МАКСИМУМ МНОЖИТЕЛЕЙ":"УМНОЖИТЬ ДОХОД КЛИКА НА x2",
+  ()=>{
+   if(max||money<mCost)return;
+   money-=mCost;totalInvested+=mCost;clickMultipliersCount++;
+   recalcMultiplier();addXP(15);
+   addFloat(200,545,"МНОЖИТЕЛЬ x2!","#9362c8");
+  },max?"#9aa0a6":money>=mCost?"#895dc1":"#b9bdc4",
+  max?"Достигнут максимум":"Цена: "+moneyText(mCost)+" · Следующая цена x2");
+ card(25,635,350,62);
+ txt("Доход компаний",42,660,12,"#777");
+ txt(moneyText(recalcIncome())+" / сек",42,684,18,"#239b63","left","bold");
+}
+
+// -----------------------------------------------------
+// BUSINESS LIST + COMPANY MANAGEMENT
+// -----------------------------------------------------
+
+function drawBusinessList(){
+ txt("МОИ КОМПАНИИ",20,163,21,"#20252b","left","bold");
+ txt(ownedCompanies()+" из 12 · чистый доход "+moneyText(recalcIncome())+"/с",20,185,11,"#6d7780");
+ const start=200-scroll;
+ businesses.forEach((b,i)=>{
+  const y=start+i*91;
+  if(y<115||y>715)return;
+  card(15,y,370,80);
+  txt(b.icon,48,y+43,28,b.color,"center");
+  txt(b.name,82,y+27,14,"#24292e","left","bold");
+  txt(b.owned?"Уровень "+b.level+" · "+b.staff+" сотрудников":"Стоимость "+moneyText(b.cost),82,y+49,11,"#7c858e");
+  txt(b.owned?moneyText(companyNet(b))+"/с":moneyText(b.income)+"/с",82,y+67,10,"#239b63");
+  roundRect(285,y+19,85,43,10,b.owned?"#e9f2ff":money>=b.cost?"#087bea":"#d9dde2");
+  txt(b.owned?"УПРАВЛЯТЬ":"КУПИТЬ",327,y+45,10,b.owned?"#087bea":money>=b.cost?"#fff":"#7b838c","center","bold");
+  hitboxes.push({x:275,y,w:105,h:80,fn:()=>{
+   if(!b.owned){
+    if(money>=b.cost){
+     money-=b.cost;b.owned=true;totalInvested+=b.cost;
+     addXP(30);addFloat(190,y,"КОМПАНИЯ КУПЛЕНА");
+     saveGame();
+    }
+   }else{activeBusiness=b;scroll=0}
+  }});
+ });
+}
+function companyUpgradeCost(b){return Math.floor(b.cost*.55*Math.pow(1.7,b.level-1))}
+function staffCost(b){return Math.floor(b.cost*.08*Math.pow(1.35,b.staff))}
+function slotCost(b){return Math.floor(b.slotCost*Math.pow(1.7,b.slots))}
+function marketingCost(b){return Math.floor(b.cost*.18*Math.pow(1.25,b.level-1))}
+function drawCompany(){
+ const b=activeBusiness;
+ if(!b||!b.owned){activeBusiness=null;return}
+ button(18,143,90,35,"← НАЗАД",()=>{activeBusiness=null;scroll=0},"#e5e9ee");
+ txt(b.name,20,211,21,"#20252b","left","bold");
+ txt(b.type,20,233,12,"#7b858f");
+ card(18,250,364,91);
+ txt("ЧИСТАЯ ПРИБЫЛЬ",35,275,11,"#808891");
+ txt(moneyText(companyNet(b))+" / сек",35,310,24,"#239b63","left","bold");
+ txt("Валовая выручка: "+moneyText(companyGross(b))+"/с",35,328,10,"#828b94");
+
+ let y=355-scroll;
+ const upgrade=companyUpgradeCost(b);
+ card(18,y,364,76);
+ txt("Развитие компании",34,y+25,14,"#292e33","left","bold");
+ txt("Уровень "+b.level+" · рост дохода",34,y+47,11,"#828b94");
+ button(260,y+15,105,46,"УЛУЧШИТЬ",()=>{
+  if(money>=upgrade){money-=upgrade;totalInvested+=upgrade;b.level++;addXP(25);saveGame()}
+ },money>=upgrade?"#087bea":"#b9bdc4",moneyText(upgrade));
+
+ y+=88;
+ card(18,y,364,76);
+ txt("Персонал",34,y+25,14,"#292e33","left","bold");
+ txt(b.staff+" сотрудников · +12% дохода каждый",34,y+47,10,"#828b94");
+ const sc=staffCost(b);
+ button(260,y+15,105,46,"НАНЯТЬ",()=>{
+  if(money>=sc){money-=sc;totalInvested+=sc;b.staff++;addXP(8);saveGame()}
+ },money>=sc?"#087bea":"#b9bdc4",moneyText(sc));
+
+ y+=88;
+ card(18,y,364,76);
+ txt("Подразделения",34,y+25,14,"#292e33","left","bold");
+ txt(b.slots+" подразделений · дополнительный доход",34,y+47,10,"#828b94");
+ const sl=slotCost(b);
+ button(260,y+15,105,46,"ОТКРЫТЬ",()=>{
+  if(money>=sl&&b.slots<10){money-=sl;totalInvested+=sl;b.slots++;addXP(12);saveGame()}
+ },b.slots>=10?"#aeb4bb":money>=sl?"#087bea":"#b9bdc4",b.slots>=10?"МАКСИМУМ":moneyText(sl));
+
+ y+=88;
+ card(18,y,364,76);
+ txt("Маркетинг",34,y+25,14,"#292e33","left","bold");
+ txt(b.marketing?"Активен · +25% выручки":"Увеличивает выручку на 25%",34,y+47,10,"#828b94");
+ const mc=marketingCost(b);
+ button(260,y+15,105,46,b.marketing?"ОТКЛЮЧИТЬ":"ЗАПУСТИТЬ",()=>{
+  if(b.marketing)b.marketing=false;
+  else if(money>=mc){money-=mc;totalInvested+=mc;b.marketing=true;addXP(10)}
+  saveGame();
+ },b.marketing?"#d47b63":money>=mc?"#087bea":"#b9bdc4",b.marketing?"Без доплаты":moneyText(mc));
+
+ y+=88;
+ card(18,y,364,66);
+ txt("Международные филиалы",34,y+26,14,"#292e33","left","bold");
+ txt(b.branches.length+" стран",34,y+48,11,"#828b94");
+ button(260,y+10,105,45,"ОТКРЫТЬ МИР",()=>{selectedCountryBusiness=b.id;activeBusiness=null;currentTab="world";scroll=0},"#8b61c8");
+
+ y+=78;
+ card(18,y,364,62);
+ txt("Расходы на обслуживание",34,y+25,13,"#555");
+ txt("5% от валовой выручки",34,y+46,11,"#8a929a");
+}
+
+// -----------------------------------------------------
+// STOCK MARKET
+// -----------------------------------------------------
+
+function drawMarket(){
+ txt("ФОНДОВЫЙ РЫНОК",20,163,21,"#20252b","left","bold");
+ txt("Покупай акции и получай дивиденды",20,185,11,"#7b858e");
+ card(18,200,364,64);
+ txt("Стоимость портфеля",34,224,12,"#858d96");
+ txt(moneyText(stockValue()),34,250,22,"#239b63","left","bold");
+
+ stocks.forEach((s,i)=>{
+  const y=280+i*68-scroll;
+  if(y<125||y>715)return;
+  card(18,y,364,59);
+  ctx.beginPath();ctx.arc(43,y+29,15,0,Math.PI*2);
+  ctx.fillStyle=s.color;ctx.fill();
+  txt(s.symbol,43,y+33,8,"#fff","center","bold");
+  txt(s.name,68,y+22,13,"#252a30","left","bold");
+  txt("Дивиденды "+(s.dividend*100).toFixed(1)+"% · Акций: "+s.shares,68,y+43,10,"#858e97");
+  txt(moneyText(s.price),265,y+22,12,"#252a30","right","bold");
+  txt((s.change>=0?"+":"")+s.change.toFixed(2)+"%",265,y+42,10,s.change>=0?"#269d68":"#d65d5d","right");
+  button(280,y+7,43,45,"+",()=>{
+   if(money>=s.price){money-=s.price;s.shares++;totalInvested+=s.price;addXP(2);saveGame()}
+  },money>=s.price?"#087bea":"#b9bdc4");
+  button(328,y+7,43,45,"−",()=>{
+   if(s.shares>0){s.shares--;money+=s.price;saveGame()}
+  },s.shares>0?"#e38a62":"#b9bdc4");
+ });
+ txt("Дивиденды начисляются автоматически",200,705,10,"#8a929a","center");
+}
+
+// -----------------------------------------------------
+// PERSONAL ASSETS
+// -----------------------------------------------------
+
+function drawAssets(){
+ txt("ЛИЧНЫЕ АКТИВЫ",20,163,21,"#20252b","left","bold");
+ txt("Покупай имущество за заработанные деньги",20,185,11,"#7b858e");
+ button(20,200,170,38,"🚗 АВТОМОБИЛИ",()=>{selectedAssetType="cars";scroll=0},selectedAssetType==="cars"?"#087bea":"#dfe5ec");
+ button(205,200,175,38,"🏠 ДОМА",()=>{selectedAssetType="homes";scroll=0},selectedAssetType==="homes"?"#087bea":"#dfe5ec");
+ const list=assets.filter(a=>a.type===selectedAssetType);
+ list.forEach((a,i)=>{
+  const y=252+i*91-scroll;
+  if(y<120||y>710)return;
+  card(18,y,364,80);
+  txt(a.icon,49,y+47,30,"#444","center");
+  txt(a.name,82,y+27,13,"#252a30","left","bold");
+  txt(a.owned?"В собственности":"Цена покупки: "+moneyText(a.price),82,y+51,11,a.owned?"#269d68":"#7f8992");
+  if(a.owned){
+   roundRect(277,y+20,91,40,10,"#e5f5ec");
+   txt("КУПЛЕНО",322,y+45,10,"#269d68","center","bold");
+  }else{
+   button(275,y+19,95,42,"КУПИТЬ",()=>{
+    if(money>=a.price){money-=a.price;a.owned=true;totalInvested+=a.price;addXP(15);saveGame()}
+   },money>=a.price?"#087bea":"#b9bdc4",moneyText(a.price));
+  }
+ });
+ const owned=assets.filter(a=>a.owned).length;
+ txt("Приобретено активов: "+owned+" · стоимость: "+moneyText(assetValue()),200,705,11,"#858d96","center");
+}
+
+// -----------------------------------------------------
+// INTERNATIONAL EXPANSION
+// -----------------------------------------------------
+
+function drawWorld(){
+ txt("МИРОВАЯ ЭКСПАНСИЯ",20,163,21,"#20252b","left","bold");
+ txt("Выбирай компанию и открывай филиалы",20,185,11,"#7b858e");
+ const owned=businesses.filter(b=>b.owned);
+ if(!owned.length){
+  card(20,220,360,110);
+  txt("Сначала приобрети компанию",200,265,15,"#555","center","bold");
+  txt("Филиалы открываются для действующих компаний",200,290,10,"#888","center");
+  return;
+ }
+ const current=businesses[selectedCountryBusiness]||owned[0];
+ txt("Компания:",20,215,12,"#777");
+ roundRect(20,225,360,43,10,"#fff","#e5e8ec");
+ txt(current.icon+" "+current.name,34,252,13,"#333","left","bold");
+ hitboxes.push({x:20,y:225,w:360,h:43,fn:()=>{
+  let idx=owned.indexOf(current);
+  selectedCountryBusiness=owned[(idx+1)%owned.length].id;
+  scroll=0;
+ }});
+ txt("Нажми на компанию, чтобы переключить",20,284,10,"#9299a1");
+ countries.forEach((c,i)=>{
+  const y=300+i*58-scroll;
+  if(y<125||y>710)return;
+  const has=current.branches.includes(c.name);
+  card(18,y,364,51);
+  txt(c.icon,45,y+33,22,"#333","center");
+  txt(c.name,72,y+21,13,"#292e33","left","bold");
+  txt("Множитель филиала x"+c.income.toFixed(2),72,y+39,10,"#89919a");
+  if(has){
+   roundRect(277,y+10,93,33,9,"#e6f5eb");
+   txt("ОТКРЫТ",323,y+31,10,"#269b67","center","bold");
+  }else{
+   button(275,y+7,95,38,"ОТКРЫТЬ",()=>{
+    if(money>=c.cost){
+     money-=c.cost;totalInvested+=c.cost;
+     current.branches.push(c.name);addXP(35);saveGame();
+    }
+   },money>=c.cost?"#8b61c8":"#b9bdc4",moneyText(c.cost));
+  }
+ });
+ txt("Всего филиалов: "+totalBranches(),200,705,11,"#858d96","center");
+}
+
+// -----------------------------------------------------
+// FORBES
+// -----------------------------------------------------
+
+function drawForbes(){
+ txt("FORBES — ТОП 200",20,163,21,"#20252b","left","bold");
+ txt("Твоё место: #"+getPlayerRank(),20,185,12,"#8b61c8","left","bold");
+ txt("Твой капитал: "+moneyText(netWorth()),20,205,11,"#777");
+ const rows=getForbesRows();
+ const rowHeight=59;
+ rows.forEach((p,i)=>{
+  const y=225+i*rowHeight-scroll;
+  if(y<120||y>715)return;
+  card(15,y,370,52,p.isPlayer?"#e5f4eb":"#fff");
+  txt("#"+(i+1),31,y+31,13,p.isPlayer?"#269b67":"#858d96","left","bold");
+  txt(p.name,70,y+22,13,"#252a30","left","bold");
+  txt(p.company,70,y+40,10,"#9299a1");
+  txt(moneyText(p.wealth),370,y+31,12,p.isPlayer?"#269b67":"#343a40","right","bold");
+ });
+}
+
+// -----------------------------------------------------
+// MINI GAME
+// -----------------------------------------------------
+
+function spawnTarget(){
+ let isBomb=Math.random()<.15&&projectTargets.filter(t=>t.bomb).length<2;
+ let t={x:45+Math.random()*310,y:180+Math.random()*420,r:27,bomb:isBomb};
+ if(!projectTargets.some(a=>Math.hypot(a.x-t.x,a.y-t.y)<65))projectTargets.push(t);
+}
+function startProject(){
+ if(projectCooldown>0||!activeBusiness)return;
+ projectActive=true;projectTimer=MAX_PROJECT_TIME;
+ projectClicks=0;projectCombo=1;projectEarned=0;
+ projectTargets=[];spawnTimer=0;
+ for(let i=0;i<4;i++)spawnTarget();
+}
+function handleProjectClick(x,y){
+ for(let i=projectTargets.length-1;i>=0;i--){
+  const t=projectTargets[i];
+  if(Math.hypot(x-t.x,y-t.y)<t.r){
+   if(t.bomb){
+    projectClicks=Math.max(0,projectClicks-1);
+    projectCombo=1;
+    addFloat(t.x,t.y,"-1","#d9534f");
+   }else{
+    projectClicks++;
+    const base=activeBusiness.income*1.5*(1+activeBusiness.slots*.2);
+    const bonus=base*projectCombo;
+    projectEarned+=bonus;
+    projectCombo=Math.min(5,projectCombo+.2);
+    addFloat(t.x,t.y,"+"+moneyText(bonus));
+   }
+   projectTargets.splice(i,1);
+   return;
+  }
+ }
+}
+function finishProject(){
+ projectActive=false;
+ money+=projectEarned;
+ totalEarned+=projectEarned;
+ addXP(Math.floor(projectClicks*2));
+ projectResult={clicks:projectClicks,earned:projectEarned};
+ saveGame();
+}
+function drawProject(){
+ ctx.fillStyle="rgba(22,28,38,.96)";ctx.fillRect(0,0,W,H);
+ txt("БЫСТРЫЙ ЗАКАЗ",200,55,22,"#fff","center","bold");
+ txt("Клики: "+projectClicks,25,92,14,"#fff");
+ txt("Комбо x"+projectCombo.toFixed(1),375,92,14,"#ffd45b","right");
+ roundRect(20,110,360,9,5,"#4d5663");
+ roundRect(20,110,360*projectTimer/MAX_PROJECT_TIME,9,5,"#ffc54d");
+ txt("Лови цели и избегай бомб",200,145,12,"#bdc6d2","center");
+ projectTargets.forEach(t=>{
+  ctx.beginPath();ctx.arc(t.x,t.y,t.r,0,Math.PI*2);
+  ctx.fillStyle=t.bomb?"#424a55":"#e64b83";ctx.fill();
+  txt(t.bomb?"💣":"✦",t.x,t.y+9,24,"#fff","center");
+ });
+ txt("Награда: "+moneyText(projectEarned),200,665,15,"#fff","center","bold");
+ txt("Нажимай на цели!",200,700,12,"#bdc6d2","center");
+}
+function drawProjectResult(){
+ ctx.fillStyle="rgba(20,25,32,.92)";ctx.fillRect(0,0,W,H);
+ card(40,255,320,260);
+ txt("ЗАКАЗ ВЫПОЛНЕН!",200,310,22,"#242a30","center","bold");
+ txt("Попаданий: "+projectResult.clicks,200,360,15,"#555","center");
+ txt("Заработано:",200,405,13,"#858d96","center");
+ txt(moneyText(projectResult.earned),200,440,27,"#269b67","center","bold");
+ button(95,465,210,48,"ЗАБРАТЬ",()=>{
+  projectResult=null;projectCooldown=1800;saveGame();
+ },"#087bea");
+}
+
+// -----------------------------------------------------
+// MODALS
+// -----------------------------------------------------
+
+function drawWelcome(){
+ ctx.fillStyle="rgba(30,36,45,.75)";ctx.fillRect(0,0,W,H);
+ card(25,240,350,320);
+ txt("С ВОЗВРАЩЕНИЕМ!",200,285,22,"#20252b","center","bold");
+ txt("Твоя империя ждёт продолжения.",200,315,13,"#737c85","center");
+ txt("Офлайн-доход:",200,365,13,"#777","center");
+ txt(moneyText(offlineReward),200,395,25,"#269b67","center","bold");
+ txt("Начисление максимум за 8 часов",200,418,10,"#9299a1","center");
+ button(65,435,270,48,"ПРОДОЛЖИТЬ",continueGame,"#087bea");
+ button(65,493,270,48,"НАЧАТЬ ЗАНОВО",()=>{welcomeModal=false;resetModal=true},"#e18a64");
+}
+function drawReset(){
+ ctx.fillStyle="rgba(30,36,45,.78)";ctx.fillRect(0,0,W,H);
+ card(30,280,340,240);
+ txt("НАЧАТЬ ЗАНОВО?",200,325,21,"#242a30","center","bold");
+ txt("Текущий прогресс будет удалён.",200,365,13,"#777","center");
+ txt("Это действие нельзя отменить.",200,388,12,"#d35c5c","center");
+ button(60,415,280,48,"ДА, СБРОСИТЬ",newGame,"#d95d5d");
+ button(60,475,280,42,"ОТМЕНА",()=>resetModal=false,"#8d98a3");
+}
+
+// -----------------------------------------------------
+// FLOATING ANIMATIONS
+// -----------------------------------------------------
+
+function drawEffects(dt){
+ for(let i=floatingTexts.length-1;i>=0;i--){
+  const f=floatingTexts[i];
+  f.y+=f.vy*dt;f.life-=dt;
+  ctx.globalAlpha=clamp(f.life,0,1);
+  txt(f.text,f.x,f.y,15,f.color,"center","bold");
+  ctx.globalAlpha=1;
+  if(f.life<=0)floatingTexts.splice(i,1);
+ }
+ for(let i=particles.length-1;i>=0;i--){
+  const p=particles[i];
+  p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;
+  ctx.globalAlpha=clamp(p.life*2,0,1);
+  ctx.fillStyle="#4a9ce8";
+  ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fill();
+  ctx.globalAlpha=1;
+  if(p.life<=0)particles.splice(i,1);
+ }
+}
+
+// -----------------------------------------------------
+// MAIN DRAW
+// -----------------------------------------------------
+
+function draw(){
+ hitboxes=[];
+ ctx.clearRect(0,0,W,H);
+ ctx.fillStyle="#f8f9fa";ctx.fillRect(0,0,W,H);
+ drawHeader();
+
+ if(activeBusiness&&!projectActive&&!projectResult)drawCompany();
+ else{
+  switch(currentTab){
+   case"earn":drawEarn();break;
+   case"business":drawBusinessList();break;
+   case"market":drawMarket();break;
+   case"assets":drawAssets();break;
+   case"world":drawWorld();break;
+   case"forbes":drawForbes();break;
+  }
+ }
+ if(!projectActive&&!projectResult)drawNav();
+ drawEffects(1/60);
+
+ if(projectActive)drawProject();
+ if(projectResult)drawProjectResult();
+ if(adTimer>0){
+  ctx.fillStyle="rgba(0,0,0,.91)";ctx.fillRect(0,0,W,H);
+  txt("РЕКЛАМА",200,350,28,"#fff","center","bold");
+  txt("Осталось: "+adTimer.toFixed(1)+"с",200,395,17,"#fff","center");
+  roundRect(20,450,360,10,5,"#454545");
+  roundRect(20,450,360*(1-adTimer/3),10,5,"#ffc52d");
+ }
+ if(welcomeModal)drawWelcome();
+ if(resetModal)drawReset();
+}
+
+// -----------------------------------------------------
+// GAME UPDATE
+// -----------------------------------------------------
+
+let dividendTimer=0;
+let stockTimer=0;
+
+function update(dt){
+ dt=Math.min(dt,.1);
+ worldTime+=dt;
+
+ if(!welcomeModal&&!resetModal){
+  const income=recalcIncome();
+  const earned=income*dt;
+  money+=earned;
+  totalEarned+=earned;
+
+  // Dividends: paid once per minute.
+  dividendTimer+=dt;
+  if(dividendTimer>=60){
+   dividendTimer-=60;
+   let dividend=0;
+   stocks.forEach(s=>dividend+=s.price*s.shares*s.dividend);
+   if(dividend>0){
+    money+=dividend;totalEarned+=dividend;
+    addFloat(200,155,"ДИВИДЕНДЫ +"+moneyText(dividend));
+   }
+  }
+
+  // Stock price changes.
+  stockTimer+=dt;
+  if(stockTimer>=8){
+   stockTimer=0;
+   stocks.forEach(s=>{
+    const old=s.price;
+    const movement=(Math.random()-.48)*.035;
+    s.price=Math.max(1,s.price*(1+movement));
+    s.change=(s.price/old-1)*100;
+   });
+  }
+
+  // Advertising timers retain the original game mechanic.
+  if(adTimer>0){
+   adTimer-=dt;
+   if(adTimer<=0){
+    adTimer=0;isAdPlaying=false;
+    buffTimer=AD_BUFF_TIME;
+    recalcMultiplier();
+    adCooldown=AD_COOLDOWN_TIME;
+    addFloat(200,200,"x2 ДОХОД!","#e8aa20");
+   }
+  }
+  if(buffTimer>0){
+   buffTimer-=dt;
+   if(buffTimer<=0){buffTimer=0;recalcMultiplier()}
+  }
+  if(adCooldown>0)adCooldown=Math.max(0,adCooldown-dt);
+  if(projectCooldown>0)projectCooldown=Math.max(0,projectCooldown-dt);
+
+  if(projectActive){
+   projectTimer-=dt;spawnTimer+=dt;
+   if(spawnTimer>=.6){
+    spawnTimer=0;
+    if(projectTargets.length<6)spawnTarget();
+   }
+   if(projectTimer<=0)finishProject();
+  }
+ }
+
+ saveTimer+=dt;
+ if(saveTimer>=5){saveTimer=0;saveGame()}
+}
+
+function loop(now){
+ const dt=(now-lastTime)/1000;
+ lastTime=now;
+ update(dt);
+ draw();
+ requestAnimationFrame(loop);
+}
+
+// -----------------------------------------------------
+// INITIALIZATION
+// -----------------------------------------------------
+
+document.addEventListener("visibilitychange",()=>{
+ if(document.hidden)saveGame();
+});
+window.addEventListener("beforeunload",saveGame);
+
+canvas.addEventListener("pointerdown",e=>{
+ if(projectActive){
+  const p=canvasPoint(e);
+  handleProjectClick(p.x,p.y);
+ }
+});
+
+const hadSave=loadGame();
+if(!hadSave)saveGame();
+recalcMultiplier();
+requestAnimationFrame(loop);
+
+</script>
+</body>
+</html>
